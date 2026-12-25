@@ -1,0 +1,24 @@
+{
+  "name": "screminder-promo",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "bundle": "remotion bundle src/index.ts --out-dir=build",
+    "render": "remotion render build ScreminderPromo out/Screminder.mp4 --browser-executable='/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' --concurrency=4 --codec=h264 --crf=18 --muted",
+    "stills": "node scripts/render-stills-fast.mjs build ScreminderPromo out/qa",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.484",
+    "@remotion/renderer": "4.0.484",
+    "@remotion/bundler": "4.0.484",
+    "react": "19.2.7",
+    "react-dom": "19.2.7",
+    "remotion": "4.0.484"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.17",
+    "typescript": "6.0.3"
+  }
+}

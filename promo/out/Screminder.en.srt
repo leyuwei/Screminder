@@ -1,0 +1,31 @@
+1
+00:00:00,000 --> 00:00:05,000
+Full screen. Every connected display.
+
+2
+00:00:05,000 --> 00:00:11,000
+Your font. Your size. Your color.
+
+3
+00:00:11,000 --> 00:00:17,000
+12 backgrounds. Plus photos and color.
+
+4
+00:00:17,000 --> 00:00:21,500
+Save your phrases. Reuse in a moment.
+
+5
+00:00:21,500 --> 00:00:26,000
+Seven languages. One quick switch.
+
+6
+00:00:26,000 --> 00:00:28,333
+Prevent idle sleep and screen savers.
+
+7
+00:00:28,333 --> 00:00:31,000
+Power requests continue after disconnect.*
+
+8
+00:00:31,000 --> 00:00:35,000
+Optional lock-screen wallpaper.

@@ -1,0 +1,26 @@
+.build/
+*.app/
+.DS_Store
+
+# Xcode and Swift build output
+DerivedData/
+.swiftpm/
+*.dSYM/
+*.xcuserstate
+
+# JavaScript and rendered promo work files
+node_modules/
+promo/node_modules/
+promo/build/
+promo/capture/
+promo/out/qa/
+promo/out/*.log
+promo/out/media-check.json
+promo/out/parity.log
+
+# Editor and operating-system files
+.idea/
+.vscode/
+*.swp
+*.tmp
+*.bak
