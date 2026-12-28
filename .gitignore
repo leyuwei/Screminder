@@ -24,3 +24,11 @@ promo/out/parity.log
 *.swp
 *.tmp
 *.bak
+
+# Local release packages, test results and caches
+/dist/
+*.xcresult/
+*.xcarchive/
+__pycache__/
+*.py[cod]
+/promo/out/*.tmp.*

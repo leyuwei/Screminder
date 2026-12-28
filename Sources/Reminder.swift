@@ -62,6 +62,11 @@ struct Reminder: Codable, Equatable {
     var fill = 0xcee5fa
     var keepAwake = true
     var wallpaper = false
+    var widgets: Widgets?
+    var layout: Widgets {
+        get { widgets ?? Widgets() }
+        set { widgets = newValue }
+    }
 
     mutating func useBuiltin(_ key: String) {
         builtinPreset = key

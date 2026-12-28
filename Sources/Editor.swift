@@ -8,11 +8,14 @@ private let heading = Font.system(size: 14, weight: .semibold)
 struct Editor: View {
     @ObservedObject private var texts = Texts.shared
     @ObservedObject private var phrases = Phrases.shared
+    @State private var choosingFace = false
     @State private var managingPhrases = false
     @State private var editingID: UUID?
     @State private var phraseDraft = ""
     @State private var reminder = Reminder.load()
     @State private var photo = NSImage(contentsOf: Reminder.photoURL)
+    @ObservedObject var privacy: Privacy
+    @State private var privacyOptions = false
     @State private var lockOptions = false
     @State private var screen = NSScreen.main?.frame.size ?? CGSize(width: 1440, height: 900)
     var start: (Reminder, NSImage?) -> Void
@@ -41,6 +44,11 @@ struct Editor: View {
                 }
                 .menuStyle(.borderlessButton).fixedSize()
                 .help(L("Language")).accessibilityLabel(L("Language"))
+                Button { privacyOptions.toggle() } label: {
+                    Label(L("Privacy screen"), systemImage: "eye.slash")
+                        .foregroundStyle(privacy.automatic ? accent : .primary)
+                }
+                .popover(isPresented: $privacyOptions, arrowEdge: .bottom) { privacySettings }
                 Button { lockOptions.toggle() } label: {
                     Label(L("Lock screen"), systemImage: reminder.wallpaper ? "lock.fill" : "lock")
                         .foregroundStyle(reminder.wallpaper ? accent : .primary)
@@ -56,7 +64,7 @@ struct Editor: View {
                         .padding(.horizontal, 17).frame(height: 35)
                         .background(accent, in: Capsule())
                 }
-                .disabled(reminder.text.isEmpty)
+                .disabled(reminder.text.isEmpty || privacy.active)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(L("Show on all displays (⌘ Return). Press Esc or double-click to stop."))
             }
@@ -112,18 +120,42 @@ struct Editor: View {
             TextEditor(text: Binding(get: { reminder.message }, set: { reminder.useCustom($0) }))
                 .font(.system(size: 16)).scrollContentBackground(.hidden)
                 .padding(.horizontal, 7).padding(.vertical, 10)
-                .frame(height: 110).fieldStyle().padding(.top, 11)
+                .frame(height: 92).fieldStyle().padding(.top, 11)
                 .accessibilityLabel(L("Reminder text"))
-            Text(L("Typeface")).font(heading).padding(.top, 24)
-            Menu {
-                Picker(L("Typeface"), selection: $reminder.face) {
-                    ForEach(Face.allCases, id: \.self) { face in Text(L(face.rawValue)).tag(face) }
-                }.labelsHidden()
-            } label: {
-                Text(L(reminder.face.rawValue)).font(Font(reminder.face.font(14)))
-            }
-            .menuStyle(.borderlessButton).padding(.horizontal, 12).frame(maxWidth: .infinity, alignment: .leading).frame(height: 38)
-            .fieldStyle().padding(.top, 10)
+            HStack(spacing: 12) {
+                Text(L("Typeface")).font(heading).fixedSize()
+                Button { choosingFace.toggle() } label: {
+                    HStack(spacing: 8) {
+                        Text("Aa").font(Font(reminder.face.font(17))).foregroundStyle(accent)
+                        Text(L(reminder.face.rawValue)).font(Font(reminder.face.font(14)))
+                            .lineLimit(1).minimumScaleFactor(0.8)
+                        Spacer(minLength: 0)
+                        Image(systemName: "chevron.up.chevron.down").font(.caption.bold()).foregroundStyle(accent)
+                    }.padding(.horizontal, 10).frame(height: 34).fieldStyle().contentShape(Rectangle())
+                }
+                .accessibilityLabel(L("Typeface")).accessibilityValue(L(reminder.face.rawValue))
+                .popover(isPresented: $choosingFace, arrowEdge: .bottom) {
+                    VStack(spacing: 3) {
+                        ForEach(Face.allCases, id: \.self) { face in
+                            Button {
+                                reminder.face = face
+                                choosingFace = false
+                            } label: {
+                                HStack {
+                                    Text("Aa").font(Font(face.font(19))).frame(width: 34)
+                                    Text(L(face.rawValue)).font(Font(face.font(14)))
+                                    Spacer()
+                                    if face == reminder.face { Image(systemName: "checkmark") }
+                                }
+                                .padding(.horizontal, 10).frame(height: 34)
+                                .foregroundStyle(face == reminder.face ? accent : .primary)
+                                .background(accent.opacity(face == reminder.face ? 0.1 : 0), in: .rect(cornerRadius: 7))
+                                .contentShape(Rectangle())
+                            }.buttonStyle(.plain)
+                        }
+                    }.padding(8).frame(width: 210)
+                }
+            }.padding(.top, 18)
 
             HStack {
                 Text(L("Text size")).font(heading)
@@ -131,11 +163,11 @@ struct Editor: View {
                 Text(String(format: L("%d pt"), reminder.size)).monospacedDigit()
                     .frame(width: 62, height: 27).fieldStyle()
                 Stepper(L("Text size"), value: $reminder.size, in: 12...320).labelsHidden()
-            }.padding(.top, 23)
+            }.padding(.top, 16)
             Slider(value: Binding(get: { Double(reminder.size) }, set: { reminder.size = Int($0) }),
                    in: 12...320)
                 .accessibilityLabel(L("Text size")).padding(.top, 7)
-            Text(L("Text color")).font(heading).padding(.top, 21)
+            Text(L("Text color")).font(heading).padding(.top, 15)
             HStack(spacing: 0) {
                 ForEach(Reminder.colors, id: \.self) { value in
                     Button { reminder.ink = value } label: {
@@ -149,7 +181,11 @@ struct Editor: View {
                 ColorPicker(L("Custom text color"), selection: colorBinding(\.ink), supportsOpacity: false)
                     .labelsHidden().fixedSize()
             }.padding(.top, 13).padding(.horizontal, 3)
-            Spacer()
+            Divider().padding(.vertical, 12)
+            widgetRow(L("Calendar"), "calendar", $reminder.layout.calendar, $reminder.layout.calendarPosition, $reminder.layout.calendarSize)
+            widgetRow(L("Clock"), "clock", $reminder.layout.clock, $reminder.layout.clockPosition, $reminder.layout.clockSize)
+                .padding(.top, 10)
+            Spacer(minLength: 12)
             Divider()
             HStack(spacing: 8) {
                 Image(systemName: "sun.max").font(.system(size: 16)).foregroundStyle(accent)
@@ -163,10 +199,43 @@ struct Editor: View {
         }.padding(24)
     }
 
+    private func widgetRow(_ title: String, _ icon: String, _ enabled: Binding<Bool>,
+                           _ position: Binding<Placement>, _ percent: Binding<Int>) -> some View {
+        VStack(spacing: 2) {
+            HStack(spacing: 6) {
+                Image(systemName: icon).foregroundStyle(accent).frame(width: 18)
+                Text(title).font(heading)
+                Spacer(minLength: 0)
+                Menu {
+                    ForEach(Placement.allCases, id: \.self) { place in
+                        Button { position.wrappedValue = place } label: {
+                            if position.wrappedValue == place { Label(L(place.rawValue), systemImage: "checkmark") }
+                            else { Text(L(place.rawValue)) }
+                        }
+                    }
+                } label: {
+                    Text(L(position.wrappedValue.rawValue)).font(.system(size: 12)).lineLimit(1)
+                }.menuStyle(.borderlessButton).fixedSize().disabled(!enabled.wrappedValue)
+                Toggle(title, isOn: enabled).labelsHidden().toggleStyle(.switch).controlSize(.small)
+            }.frame(height: 24)
+            if enabled.wrappedValue {
+                HStack(spacing: 10) {
+                    Slider(value: Binding(get: { Double(percent.wrappedValue) },
+                                          set: { percent.wrappedValue = Int($0.rounded()) }),
+                           in: 50...150, step: 5)
+                        .controlSize(.small).accessibilityLabel(title + " · " + L("Size"))
+                    Text("\(percent.wrappedValue)%").font(.system(size: 12).monospacedDigit())
+                        .frame(width: 46, height: 20).fieldStyle()
+                }.padding(.leading, 24)
+            }
+        }
+    }
+
     private var gallery: some View {
         VStack(alignment: .leading, spacing: 0) {
             Image(nsImage: reminder.image(size: screen, photo: photo))
                 .resizable().aspectRatio(screen, contentMode: .fit)
+                .overlay { WidgetLayer(settings: reminder.layout, language: texts.language) }
                 .clipShape(.rect(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.black.opacity(0.05)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -207,6 +276,64 @@ struct Editor: View {
                     .help(L("Open developer’s GitHub profile"))
             }.padding(.top, 14)
         }.padding(25).background(Color(nsColor: NSColor(rgb: 0xf7f7fa)))
+    }
+
+    private var privacySettings: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Toggle(L("Auto-hide during remote access"), isOn: $privacy.automatic)
+                .toggleStyle(.switch).font(.headline)
+            if privacy.automatic {
+                HStack {
+                    Circle().fill(privacy.connected ? Color.green : Color.secondary).frame(width: 8, height: 8)
+                    Text(privacy.connected ? L("Remote session detected") : L("Waiting for remote access"))
+                    if let host = privacy.detectedHost { Text(host.name).foregroundStyle(accent).lineLimit(1) }
+                }
+                if privacy.dismissed { Text(L("Cover paused for this session")).foregroundStyle(.secondary) }
+            }
+            Text(L("While open, Screminder checks incoming VNC/RDP connections and traffic from common remote tools. Detection may be inaccurate."))
+            Menu {
+                Button(L("Add an app…")) {
+                    let panel = NSOpenPanel()
+                    panel.directoryURL = URL(fileURLWithPath: "/Applications")
+                    panel.allowedContentTypes = [.applicationBundle]
+                    guard panel.runModal() == .OK, let url = panel.url else { return }
+                    let path = url.resolvingSymlinksInPath().path
+                    if !privacy.additionalApps.contains(path) { privacy.additionalApps.append(path) }
+                }
+                if !privacy.additionalApps.isEmpty {
+                    Section(L("Remove from detection")) {
+                        ForEach(privacy.additionalApps, id: \.self) { path in
+                            Button(URL(fileURLWithPath: path).lastPathComponent) {
+                                privacy.additionalApps.removeAll { $0 == path }
+                            }
+                        }
+                    }
+                }
+            } label: {
+                Label(L("Additional remote apps"), systemImage: "plus.app")
+            }.menuStyle(.borderlessButton).fixedSize()
+            Divider()
+            Text(L("Displays to cover")).font(heading)
+            ForEach(NSScreen.screens, id: \.identifierString) { display in
+                Toggle(display.localizedName, isOn: Binding(get: {
+                    !privacy.excluded.contains(display.identifierString)
+                }, set: { on in
+                    if on { privacy.excluded.remove(display.identifierString) }
+                    else { privacy.excluded.insert(display.identifierString) }
+                }))
+            }
+            Divider()
+            Text(L("Mirrored viewers may see the cover too. Clicks pass through. This does not lock your Mac."))
+            Text(L("Press ⌃⇧⌘P to close")).fontWeight(.semibold)
+            if privacy.unavailable { Text(L("Check detection or shortcut availability.")).foregroundStyle(.red) }
+            Button(privacy.active ? L("Exit privacy screen") : L("Cover now")) {
+                let closing = privacy.active
+                privacyOptions = false
+                DispatchQueue.main.async {
+                    if closing { privacy.stop() } else { privacy.show(manually: true) }
+                }
+            }.buttonStyle(.borderedProminent).disabled(privacy.displays.isEmpty)
+        }.frame(width: 330, alignment: .leading).fixedSize(horizontal: false, vertical: true).padding(20)
     }
 
     private var lockScreen: some View {

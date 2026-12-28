@@ -1,3 +1,4 @@
+VERSION := $(shell plutil -extract CFBundleShortVersionString raw Info.plist)
 APP := Screminder.app
 MAC := $(APP)/Contents/MacOS
 RES := $(APP)/Contents/Resources
@@ -30,3 +31,14 @@ test: all
 
 clean:
 	rm -rf .build $(APP)
+
+.PHONY: package
+package: test
+	mkdir -p dist
+	xcrun swiftc -swift-version 5 -target x86_64-apple-macos14.0 -O $(SOURCES) -o .build/Screminder-intel
+	xcrun swiftc -swift-version 5 -target arm64-apple-macos14.0 -O $(SOURCES) -o .build/Screminder-arm
+	xcrun lipo -create .build/Screminder-intel .build/Screminder-arm -output $(MAC)/Screminder
+	codesign --force --sign - $(APP)
+	codesign --verify --strict --deep $(APP)
+	ditto -c -k --keepParent $(APP) dist/Screminder-$(VERSION)-universal.zip
+	cd dist && shasum -a 256 Screminder-$(VERSION)-universal.zip > Screminder-$(VERSION)-universal.zip.sha256

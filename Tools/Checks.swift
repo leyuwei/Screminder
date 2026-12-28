@@ -4,11 +4,26 @@ import AppKit
 struct Checks {
     @MainActor static func main() {
         let app = NSApplication.shared
+        var sample = Reminder()
+        sample.layout = Widgets(calendar: true, clock: true, calendarPercent: 85, clockPercent: 135)
+        UserDefaults.standard.register(defaults: ["reminder": try! JSONEncoder().encode(sample)])
         let controller = Application()
         app.delegate = controller
         _ = app.setActivationPolicy(.accessory)
         controller.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        if CommandLine.arguments.contains("--preview") {
+            RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.4))
+            let view = controller.editor.contentView!
+            let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+            view.cacheDisplay(in: view.bounds, to: rep)
+            let path = ".build/Editor-" + Texts.shared.language.rawValue + ".png"
+            try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
+            return
+        }
         checkLocalizationsAndPhrases()
+        checkWidgets(sample)
+        checkPrivacy(controller.privacy)
+        checkMenu(controller)
         let original = Reminder()
         precondition((try? JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(original))) == original)
         for value in Reminder.colors { precondition(NSColor(rgb: value).rgb == value) }
@@ -28,7 +43,17 @@ struct Checks {
         try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Editor.png"))
         controller.start(Reminder(message: "   "), photo: nil)
         precondition(controller.curtains.isEmpty)
-        controller.start(original, photo: nil)
+        controller.start(sample, photo: nil)
+        let panel = controller.curtains.first!
+        let hint = panel.hint
+        precondition(hint.subviews.first!.frame.midY == hint.bounds.midY)
+        precondition(hint.subviews.first!.frame.midX == hint.bounds.midX)
+        precondition(hint.frame.midX == panel.contentView!.bounds.midX)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        let full = panel.contentView!
+        let shot = full.bitmapImageRepForCachingDisplay(in: full.bounds)!
+        full.cacheDisplay(in: full.bounds, to: shot)
+        try! shot.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Full.png"))
         checkScreens(controller)
         checkAssertions(active: true)
         RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
@@ -56,6 +81,163 @@ struct Checks {
         }
         precondition(controller.curtains.isEmpty && controller.editor.isVisible)
         print("PASS — rendering, settings, display coverage and refresh, system and display assertions across simulated session changes, Esc and double-click.")
+    }
+
+    @MainActor static func checkMenu(_ app: Application) {
+        for _ in 0..<3 { app.privacy.receive(",state,bytes_out,\n") }
+        let menu = app.statusItem.menu!
+        func verify(_ mode: DisplayMode) {
+            app.menuNeedsUpdate(menu)
+            precondition(app.displayMode == mode && app.statusItem.button?.image != nil)
+            precondition(app.statusItem.button?.toolTip?.contains(mode.title) == true)
+            precondition(menu.items.first!.title.contains(mode.title))
+        }
+        func select(_ title: String) {
+            let index = menu.indexOfItem(withTitle: title)
+            precondition(index >= 0 && menu.items[index].isEnabled)
+            menu.performActionForItem(at: index)
+        }
+        precondition(Set(DisplayMode.allCases.map(\.symbol)).count == 3)
+        verify(.idle)
+        app.editor.performClose(nil)
+        precondition(!app.applicationShouldTerminateAfterLastWindowClosed(NSApp))
+        select(L("Open editor"))
+        precondition(app.editor.isVisible)
+        select(L("Start reminder"))
+        verify(.reminder)
+        select(L("Stop reminder"))
+        verify(.idle)
+        select(L("Cover now"))
+        verify(.privacy)
+        let original = app.privacy.panels
+        for visible in [false, true] {
+            _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: visible)
+            select(L("Open editor"))
+            precondition(app.editor.isVisible && app.privacy.panels == original && !app.privacy.dismissed)
+            precondition(original.allSatisfy { $0.isVisible && $0.level == .screenSaver })
+        }
+        select(L("Exit privacy screen"))
+        verify(.idle)
+        app.privacy.receive("", host: .init(name: "RustDesk", session: 1234))
+        // A manual dismissal is reset after a disconnect.
+        for _ in 0..<3 { app.privacy.receive(",state,bytes_out,\n") }
+        app.privacy.receive("", host: .init(name: "RustDesk", session: 5678))
+        verify(.privacy)
+        _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: true)
+        app.privacy.receive("", host: .init(name: "RustDesk", session: 5678))
+        precondition(!app.privacy.dismissed && app.privacy.panels.count == NSScreen.screens.count)
+        select(L("Exit privacy screen"))
+        verify(.idle)
+        print("PASS — menu actions and status icons, last window close, manual and remote cover survive reopen.")
+    }
+
+    static func checkWidgets(_ sample: Reminder) {
+        precondition((try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(sample))) == sample)
+        precondition(!Reminder().layout.visible)
+        let old = try! JSONDecoder().decode(Widgets.self, from: Data(#"{"calendar":true,"clock":true,"calendarPosition":"Top left","clockPosition":"Top right"}"#.utf8))
+        precondition(old.clockSize == 100 && old.calendarSize == 100)
+        var custom = old
+        custom.clockSize = 50
+        custom.calendarSize = 150
+        precondition(custom.monthScale == 1.5 && custom.clockScale == 0.5)
+        precondition(custom.messageHeight(CGSize(width: 1300, height: 900)) > 200)
+        let date = Calendar(identifier: .gregorian).date(from: DateComponents(year: 2024, month: 2, day: 29))!
+        for language in Language.allCases {
+            let month = Month(date, locale: Locale(identifier: language.rawValue))
+            precondition(month.today == 29 && month.count == 29 && month.weekdays.count == 7)
+            precondition((0...6).contains(month.offset) && !month.title.isEmpty)
+            for place in Placement.allCases {
+                precondition(Texts.shared.catalog[language.rawValue]![place.rawValue] != nil)
+            }
+        }
+        print("PASS — widget migration, calendar leap day and localized placement options.")
+    }
+
+    @MainActor static func checkPrivacy(_ privacy: Privacy) {
+        let empty = ",state,bytes_out,\n"
+        let inbound = empty + "screensharingd.1,,45,\ntcp6 ::1.5900<->::1.52123,Established,45,"
+        let idle = empty + "UURemoteServer.1,,500,\nudp4 127.0.0.1:52345<->*:*,,500,"
+        let live: [String: Any] = ["Process Name": "UURemoteServer", "AssertLevel": 255,
+                                   "AssertType": "PreventUserIdleDisplaySleep", "GlobalUniqueID": 321]
+        precondition(RemoteTools().signal(in: [live])?.session == 321)
+        for change in [["Process Name": "UURemote"], ["AssertType": "PreventUserIdleSystemSleep"],
+                       ["AssertType": "UserIsActive"]] {
+            precondition(RemoteTools().signal(in: [live.merging(change) { _, new in new }]) == nil)
+        }
+        privacy.receive("", host: .init(name: "UURemoteServer", session: 321))
+        precondition(privacy.active && privacy.connected && privacy.detectedHost?.session == 321)
+        for panel in privacy.panels {
+            precondition(!panel.hint.isHidden && !panel.canBecomeKey && panel.ignoresMouseEvents)
+            precondition((panel.contentView as? NSImageView)?.image != nil)
+            precondition((panel.hint.subviews.first as? NSTextField)?.stringValue == L("Press ⌃⇧⌘P to close"))
+        }
+        privacy.stop()
+        privacy.receive("", host: .init(name: "UURemoteServer", session: 321))
+        precondition(!privacy.active)
+        privacy.receive("", host: .init(name: "UURemoteServer", session: 322))
+        precondition(privacy.active)
+        for _ in 0..<3 { privacy.receive(empty) }
+        precondition(!privacy.active)
+        let now = Date()
+        let tools = RemoteTools()
+        let input: [String: Any] = ["Process Name": "WindowServer", "AssertType": "UserIsActive",
+                                    "AssertTimeoutUpdateTime": now, "AssertName": "service:IOHIDSystem pid:451 process:RustDesk"]
+        precondition(tools.signal(in: [input], now: now)?.name == "RustDesk")
+        precondition(tools.signal(in: [input], now: now.addingTimeInterval(31)) == nil)
+        let custom = RemoteTools(paths: [Bundle.main.executableURL!.deletingLastPathComponent().path])
+        precondition(custom.matches("CustomHost", pid: ProcessInfo.processInfo.processIdentifier))
+        precondition(!tools.matches("CustomHost", pid: ProcessInfo.processInfo.processIdentifier))
+        for owner in ["RustDesk", "AnyDesk", "TeamViewer_Service", "SunloginClient", "ToDesk_Service",
+                      "screensharingd", "remoting_host", "Splashtop", "RayLink"] {
+            var row = live
+            row["Process Name"] = owner
+            precondition(tools.signal(in: [row])?.name == owner)
+            var relay = RemoteSessions()
+            let first = idle.replacingOccurrences(of: "UURemoteServer", with: owner)
+            relay.update(first)
+            precondition(!relay.connected)
+            relay.update(first.replacingOccurrences(of: "500,", with: "80000,"))
+            precondition(relay.connected)
+        }
+        var rdp = RemoteSessions()
+        rdp.update(inbound.replacingOccurrences(of: ".5900", with: ".3389"))
+        precondition(rdp.connected)
+        print("PASS — simulated remote hosts, attributed input freshness, custom process path and RDP.")
+        var state = RemoteSessions()
+        state.update(inbound.replacingOccurrences(of: "Established", with: "Listen"))
+        state.update(inbound.replacingOccurrences(of: "::1.5900<->::1.52123", with: "::1.52123<->::1.5900"))
+        state.update(idle)
+        state.update(idle.replacingOccurrences(of: "500,", with: "5500,"))
+        precondition(!state.connected)
+        state.update(idle.replacingOccurrences(of: "500,", with: "10500,"), softwareInput: true)
+        precondition(state.connected)
+        state.update("")
+        precondition(state.connected)
+        for _ in 0..<3 { state.update(empty) }
+        precondition(!state.connected)
+        state.update(idle)
+        state.update(idle.replacingOccurrences(of: "500,", with: "65536,"))
+        precondition(state.connected)
+        let report = Privacy.report()
+        precondition(RemoteSessions.validReport(report) && report.contains("<->"), "No socket rows from nettop")
+        privacy.receive(inbound)
+        precondition(privacy.active && privacy.panels.count == NSScreen.screens.count)
+        for (panel, screen) in zip(privacy.panels, NSScreen.screens) {
+            precondition(panel.frame == screen.frame && panel.ignoresMouseEvents && !panel.isKeyWindow)
+        }
+        privacy.stop()
+        privacy.receive(inbound)
+        precondition(!privacy.active)
+        for _ in 0..<3 { privacy.receive(empty) }
+        privacy.receive(inbound)
+        precondition(privacy.active)
+        for _ in 0..<3 { privacy.receive(empty) }
+        precondition(!privacy.active)
+        privacy.show(manually: true)
+        privacy.receive(empty)
+        precondition(privacy.active)
+        privacy.stop()
+        print("PASS — privacy panels, simulated connections, input hint, dismissal, disconnect and manual override.")
     }
 
     static func checkLocalizationsAndPhrases() {

@@ -15,7 +15,7 @@ extension Reminder {
                 var art = Artwork(cg)
                 art.draw(background, in: size)
             }
-            if showText { drawMessage(in: bounds) }
+            if showText { drawMessage(in: bounds.insetBy(dx: 0, dy: (size.height - layout.messageHeight(size)) / 2)) }
             return true
         }
     }
