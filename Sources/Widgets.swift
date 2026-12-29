@@ -23,6 +23,16 @@ struct Widgets: Codable, Equatable {
     // Missing percentages in 1.1.0 settings mean original size.
     var calendarPercent: Int?
     var clockPercent: Int?
+    var transparentCalendar: Bool?
+    var transparentClock: Bool?
+    var calendarClear: Bool {
+        get { transparentCalendar ?? false }
+        set { transparentCalendar = newValue }
+    }
+    var clockClear: Bool {
+        get { transparentClock ?? false }
+        set { transparentClock = newValue }
+    }
     var calendarSize: Int {
         get { min(150, max(50, calendarPercent ?? 100)) }
         set { calendarPercent = newValue }
@@ -37,6 +47,21 @@ struct Widgets: Codable, Equatable {
     var visible: Bool { calendar || clock }
 
     func scale(_ size: CGSize) -> CGFloat { min(size.width / 1300, size.height / 900) }
+
+    // Use display coordinates for both the preview and the full-screen windows.
+    func frame(forCalendar month: Bool, in size: CGSize) -> CGRect {
+        let place = month ? calendarPosition : clockPosition
+        let paired = calendar && clock && calendarPosition == clockPosition
+        let factor = scale(size)
+        let width = (month ? 216 * monthScale : 176 * clockScale) * factor
+        let height = (month ? 198 * monthScale : 78 * clockScale) * factor
+        let total = paired ? (216 * monthScale + 10 + 176 * clockScale) * factor : width
+        let left = place.column == 0 ? 24 * factor : place.column == 1 ? (size.width - total) / 2
+            : size.width - total - 24 * factor
+        let x = left + (paired && !month ? total - width : 0)
+        let margin = max(place.lower ? 48 : 32, 32 * factor)
+        return CGRect(x: x, y: place.lower ? size.height - margin - height : margin, width: width, height: height)
+    }
 
     func messageHeight(_ size: CGSize) -> CGFloat {
         guard visible else { return size.height }
@@ -69,46 +94,77 @@ struct Month {
     }
 }
 
+// Sample the rendered crop once, outside the minute timeline. An opposite-color
+// halo keeps glyph edges visible when a photo has both dark and bright details.
+struct WidgetInk {
+    let dark: Bool
+    let clear: Bool
+    var foreground: Color { dark ? .black : .white }
+    var inverse: Color { dark ? .white : .black }
+    var panel: Color { clear ? .clear : .black.opacity(0.62) }
+
+    init(clear: Bool, bitmap: NSBitmapImageRep?, frame: CGRect) {
+        self.clear = clear
+        guard clear, let bitmap else { dark = false; return }
+        func linear(_ value: CGFloat) -> CGFloat {
+            value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+        }
+        var sum: CGFloat = 0
+        var count = 0
+        for row in 0..<7 {
+            for col in 0..<11 {
+                let x = frame.minX + frame.width * (CGFloat(col) + 0.5) / 11
+                let y = frame.minY + frame.height * (CGFloat(row) + 0.5) / 7
+                let px = min(bitmap.pixelsWide - 1, max(0, Int(x / bitmap.size.width * CGFloat(bitmap.pixelsWide))))
+                let py = min(bitmap.pixelsHigh - 1, max(0, Int(y / bitmap.size.height * CGFloat(bitmap.pixelsHigh))))
+                guard let rgb = bitmap.colorAt(x: px, y: py)?.usingColorSpace(.sRGB) else { continue }
+                sum += 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent) + 0.0722 * linear(rgb.blueComponent)
+                count += 1
+            }
+        }
+        // Compare the relative-luminance contrast ratios for black and white.
+        let luminance = sum / CGFloat(max(count, 1))
+        dark = (luminance + 0.05) / 0.05 >= 1.05 / (luminance + 0.05)
+    }
+}
+
 struct WidgetLayer: View {
     let settings: Widgets
     let language: Language
-    var reserveHint = false
+    let size: CGSize
+    let calendarFrame: CGRect
+    let clockFrame: CGRect
+    let calendarInk: WidgetInk
+    let clockInk: WidgetInk
+
+    init(settings: Widgets, language: Language, image: NSImage) {
+        self.settings = settings
+        self.language = language
+        size = image.size
+        calendarFrame = settings.frame(forCalendar: true, in: size)
+        clockFrame = settings.frame(forCalendar: false, in: size)
+        let sample = (settings.calendar && settings.calendarClear) || (settings.clock && settings.clockClear)
+        let bitmap = sample ? image.bitmap(scale: min(1, 240 / min(size.width, size.height))) : nil
+        calendarInk = WidgetInk(clear: settings.calendarClear, bitmap: bitmap, frame: calendarFrame)
+        clockInk = WidgetInk(clear: settings.clockClear, bitmap: bitmap, frame: clockFrame)
+    }
 
     var body: some View {
         if settings.visible {
             TimelineView(.everyMinute) { context in
                 GeometryReader { geo in
-                    let scale = settings.scale(geo.size)
+                    let scale = geo.size.width / size.width
                     let locale = Locale(identifier: language.rawValue)
-                    ForEach(Placement.allCases, id: \.self) { place in
-                        let month = settings.calendar && place == settings.calendarPosition
-                        let clock = settings.clock && place == settings.clockPosition
-                        if month || clock {
-                            let m: CGFloat = month ? settings.monthScale : 0
-                            let c: CGFloat = clock ? settings.clockScale : 0
-                            let width: CGFloat = 216 * m + 176 * c + (month && clock ? 10 : 0)
-                            let height: CGFloat = max(198 * m, 78 * c)
-                            let x = (width / 2 + 24) * scale
-                            let y = height / 2 * scale + max(reserveHint ? (place.lower ? 48 : 32) : 0, 32 * scale)
-                            HStack(alignment: place.lower ? .bottom : .top, spacing: 10) {
-                                if month {
-                                    calendar(Month(context.date, locale: locale))
-                                        .scaleEffect(m).frame(width: 216 * m, height: 198 * m)
-                                }
-                                if clock {
-                                    Text(context.date.formatted(.dateTime.hour().minute().locale(locale)))
-                                        .font(.system(size: 39, weight: .semibold, design: .rounded))
-                                        .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
-                                        .padding(.horizontal, 10).frame(width: 176, height: 78)
-                                        .background(.black.opacity(0.62), in: .rect(cornerRadius: 18))
-                                        .scaleEffect(c).frame(width: 176 * c, height: 78 * c)
-                                }
-                            }
-                            .foregroundStyle(.white)
-                            .scaleEffect(scale)
-                            .position(x: place.column == 0 ? x : place.column == 1 ? geo.size.width / 2 : geo.size.width - x,
-                                      y: place.lower ? geo.size.height - y : y)
-                        }
+                    if settings.calendar {
+                        calendar(Month(context.date, locale: locale))
+                            .widgetStyle(calendarInk, frame: calendarFrame, width: 216, scale: scale)
+                    }
+                    if settings.clock {
+                        Text(context.date.formatted(.dateTime.hour().minute().locale(locale)))
+                            .font(.system(size: 39, weight: .semibold, design: .rounded))
+                            .monospacedDigit().lineLimit(1).minimumScaleFactor(0.55)
+                            .padding(.horizontal, 10).frame(width: 176, height: 78)
+                            .widgetStyle(clockInk, frame: clockFrame, width: 176, scale: scale)
                     }
                 }
             }
@@ -121,7 +177,7 @@ struct WidgetLayer: View {
             Text(month.title).font(.system(size: 16, weight: .bold)).frame(height: 29)
             HStack(spacing: 0) {
                 ForEach(0..<7, id: \.self) { i in
-                    Text(month.weekdays[i]).foregroundStyle(.white.opacity(0.75)).frame(width: 27, height: 21)
+                    Text(month.weekdays[i]).opacity(calendarInk.clear ? 1 : 0.75).frame(width: 27, height: 21)
                 }
             }
             ForEach(0..<6, id: \.self) { row in
@@ -129,15 +185,24 @@ struct WidgetLayer: View {
                     ForEach(0..<7, id: \.self) { col in
                         let day = row * 7 + col - month.offset + 1
                         Text((1...month.count).contains(day) ? String(day) : "")
-                            .foregroundStyle(day == month.today ? Color.black : .white)
+                            .foregroundStyle(day == month.today ? calendarInk.inverse : calendarInk.foreground)
                             .frame(width: 27, height: 22)
-                            .background { if day == month.today { Circle().fill(.white) } }
+                            .background { if day == month.today { Circle().fill(calendarInk.foreground) } }
                     }
                 }
             }
         }
         .font(.system(size: 13, weight: .medium, design: .rounded))
         .frame(width: 216, height: 198)
-        .background(.black.opacity(0.62), in: .rect(cornerRadius: 18))
+    }
+}
+
+private extension View {
+    func widgetStyle(_ ink: WidgetInk, frame: CGRect, width: CGFloat, scale: CGFloat) -> some View {
+        foregroundStyle(ink.foreground)
+            .shadow(color: ink.clear ? ink.inverse.opacity(0.9) : .clear, radius: 1)
+            .background(ink.panel, in: .rect(cornerRadius: 18))
+            .scaleEffect(scale * frame.width / width)
+            .position(x: frame.midX * scale, y: frame.midY * scale)
     }
 }

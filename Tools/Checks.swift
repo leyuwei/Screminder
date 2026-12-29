@@ -6,6 +6,9 @@ struct Checks {
         let app = NSApplication.shared
         var sample = Reminder()
         sample.layout = Widgets(calendar: true, clock: true, calendarPercent: 85, clockPercent: 135)
+        sample.layout.clockPosition = .bottomRight
+        sample.layout.clockClear = true
+        sample.layout.calendarClear = true
         UserDefaults.standard.register(defaults: ["reminder": try! JSONEncoder().encode(sample)])
         let controller = Application()
         app.delegate = controller
@@ -99,6 +102,32 @@ struct Checks {
         }
         precondition(Set(DisplayMode.allCases.map(\.symbol)).count == 3)
         verify(.idle)
+        let defaults = UserDefaults(suiteName: "Screminder-quick-" + UUID().uuidString)!
+        let initial = QuickReminder.load(from: defaults)
+        precondition(initial.count == 5 && initial == QuickReminder.initial)
+        var edited = initial
+        edited[1] = .custom("自定义消息 🌱\nMore text")
+        edited.swapAt(1, 4)
+        QuickReminder.save(edited, to: defaults)
+        precondition(QuickReminder.load(from: defaults) == edited)
+        defaults.removeObject(forKey: "quickReminders")
+        let rest = QuickReminder.more(excluding: edited, phrases: [Phrase(text: "Unique"), Phrase(text: edited[4].text)])
+        precondition(rest.first == "Unique" && !rest.contains(edited[4].text))
+        let pinned = menu.items.filter { $0.representedObject is String }
+        precondition(pinned.count == 5)
+        let saved = Reminder.load()
+        menu.performActionForItem(at: menu.index(of: pinned[2]))
+        precondition(app.active?.message == pinned[2].representedObject as? String)
+        precondition(app.active?.layout == saved.layout && Reminder.load() == saved)
+        app.stop()
+        verify(.idle)
+        let more = menu.item(withTitle: L("More reminders"))!.submenu!
+        precondition(more.items.count >= 11)
+        more.performActionForItem(at: 0)
+        precondition(app.active?.message == more.items[0].representedObject as? String && Reminder.load() == saved)
+        app.stop()
+        verify(.idle)
+        print("PASS — five editable shortcuts, persistence, submenu launch and draft preservation.")
         app.editor.performClose(nil)
         precondition(!app.applicationShouldTerminateAfterLastWindowClosed(NSApp))
         select(L("Open editor"))
@@ -135,6 +164,23 @@ struct Checks {
         precondition((try! JSONDecoder().decode(Reminder.self, from: JSONEncoder().encode(sample))) == sample)
         precondition(!Reminder().layout.visible)
         let old = try! JSONDecoder().decode(Widgets.self, from: Data(#"{"calendar":true,"clock":true,"calendarPosition":"Top left","clockPosition":"Top right"}"#.utf8))
+        precondition(!old.calendarClear && !old.clockClear)
+        let size = CGSize(width: 1300, height: 900)
+        let image = NSImage(size: size, flipped: false) { rect in
+            NSColor.white.setFill()
+            rect.fill()
+            NSColor.black.setFill()
+            CGRect(x: 0, y: 0, width: rect.width, height: rect.height / 2).fill()
+            return true
+        }
+        let layer = WidgetLayer(settings: sample.layout, language: .english, image: image)
+        precondition(layer.calendarInk.dark && !layer.clockInk.dark)
+        var paired = sample.layout
+        paired.clockPosition = paired.calendarPosition
+        paired.clockClear = false
+        let pair = WidgetLayer(settings: paired, language: .english, image: image)
+        precondition(!pair.calendarFrame.intersects(pair.clockFrame))
+        precondition(pair.calendarInk.dark && !pair.clockInk.dark && !pair.clockInk.clear)
         precondition(old.clockSize == 100 && old.calendarSize == 100)
         var custom = old
         custom.clockSize = 50

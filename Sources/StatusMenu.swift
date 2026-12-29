@@ -59,6 +59,20 @@ extension Application: NSMenuDelegate {
         }
         add("Screminder · " + mode.title, mode.symbol, nil)
         menu.addItem(.separator())
+        let pinned = QuickReminder.load()
+        for (index, value) in pinned.enumerated() {
+            addShortcut(value.text, to: menu, number: index + 1)
+        }
+        let more = NSMenu()
+        more.autoenablesItems = false
+        for value in QuickReminder.more(excluding: pinned, phrases: Phrases.shared.items) {
+            addShortcut(value, to: more)
+        }
+        let parent = menu.addItem(withTitle: L("More reminders"), action: nil, keyEquivalent: "")
+        parent.image = NSImage(systemSymbolName: "ellipsis.circle", accessibilityDescription: nil)
+        parent.submenu = more
+        parent.isEnabled = mode == .idle && !more.items.isEmpty
+        menu.addItem(.separator())
         add(L("Open editor"), "square.and.pencil", #selector(openEditor), enabled: mode != .reminder)
         if mode == .reminder {
             add(L("Stop reminder"), "stop.circle", #selector(stopReminder))
@@ -86,8 +100,28 @@ extension Application: NSMenuDelegate {
         editor.makeKeyAndOrderFront(nil)
     }
 
-    @objc private func startSavedReminder() {
-        let value = Reminder.load()
+    private func addShortcut(_ message: String, to menu: NSMenu, number: Int? = nil) {
+        let line = message.split(whereSeparator: \.isNewline).joined(separator: " ")
+        let title = line.count > 40 ? String(line.prefix(39)) + "…" : line
+        let item = menu.addItem(withTitle: title, action: #selector(startShortcut(_:)), keyEquivalent: "")
+        if let number { item.image = NSImage(systemSymbolName: "\(number).circle", accessibilityDescription: nil) }
+        item.representedObject = message
+        item.toolTip = message
+        item.isEnabled = displayMode == .idle
+        item.target = self
+    }
+
+    @objc private func startShortcut(_ item: NSMenuItem) {
+        guard let text = item.representedObject as? String else { return }
+        var value = Reminder.load()
+        value.useCustom(text)
+        launch(value)
+    }
+
+    @objc private func startSavedReminder() { launch(Reminder.load()) }
+
+    private func launch(_ value: Reminder) {
+        guard displayMode == .idle else { return }
         NSApp.activate(ignoringOtherApps: true)
         NSColorPanel.shared.orderOut(nil)
         start(value, photo: value.background == .photo ? NSImage(contentsOf: Reminder.photoURL) : nil)

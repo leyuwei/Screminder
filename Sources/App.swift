@@ -27,7 +27,7 @@ final class Curtain: NSWindow {
         view.imageScaling = .scaleAxesIndependently
         contentView = view
         if widgets.visible {
-            let overlay = NSHostingView(rootView: WidgetLayer(settings: widgets, language: Texts.shared.language, reserveHint: true))
+            let overlay = NSHostingView(rootView: WidgetLayer(settings: widgets, language: Texts.shared.language, image: image))
             overlay.sizingOptions = []
             overlay.frame = view.bounds
             view.addSubview(overlay)
@@ -84,7 +84,7 @@ final class Curtain: NSWindow {
 final class Application: NSObject, NSApplicationDelegate {
     private(set) var editor: NSWindow!
     private(set) var curtains: [Curtain] = []
-    private var active: Reminder?
+    private(set) var active: Reminder?
     private var photo: NSImage?
     let privacy = Privacy()
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)

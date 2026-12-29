@@ -8,6 +8,7 @@ private let heading = Font.system(size: 14, weight: .semibold)
 struct Editor: View {
     @ObservedObject private var texts = Texts.shared
     @ObservedObject private var phrases = Phrases.shared
+    @State private var editingShortcuts = false
     @State private var choosingFace = false
     @State private var managingPhrases = false
     @State private var editingID: UUID?
@@ -22,7 +23,7 @@ struct Editor: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 20) {
+            HStack(spacing: 15) {
                 Text("Screminder").font(.system(size: 17, weight: .bold))
                 Spacer()
                 Menu {
@@ -44,6 +45,12 @@ struct Editor: View {
                 }
                 .menuStyle(.borderlessButton).fixedSize()
                 .help(L("Language")).accessibilityLabel(L("Language"))
+                Button { reminder.keepAwake.toggle() } label: {
+                    Label(L("Keep awake"), systemImage: reminder.keepAwake ? "sun.max.fill" : "sun.max")
+                        .foregroundStyle(reminder.keepAwake ? accent : .primary)
+                }
+                .accessibilityAddTraits(reminder.keepAwake ? .isSelected : [])
+                .help(L("Prevent idle sleep and the screen saver. Try to keep the display on while locked."))
                 Button { privacyOptions.toggle() } label: {
                     Label(L("Privacy screen"), systemImage: "eye.slash")
                         .foregroundStyle(privacy.automatic ? accent : .primary)
@@ -64,6 +71,7 @@ struct Editor: View {
                         .padding(.horizontal, 17).frame(height: 35)
                         .background(accent, in: Capsule())
                 }
+                .fixedSize()
                 .disabled(reminder.text.isEmpty || privacy.active)
                 .keyboardShortcut(.return, modifiers: .command)
                 .help(L("Show on all displays (⌘ Return). Press Esc or double-click to stop."))
@@ -83,6 +91,7 @@ struct Editor: View {
         .tint(accent)
         .preferredColorScheme(.light)
         .environment(\.locale, Locale(identifier: texts.language.rawValue))
+        .sheet(isPresented: $editingShortcuts) { QuickReminderEditor(current: reminder.text) }
         .sheet(isPresented: $managingPhrases) { phraseManager }
         .onChange(of: reminder) { reminder.save() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
@@ -182,25 +191,27 @@ struct Editor: View {
                     .labelsHidden().fixedSize()
             }.padding(.top, 13).padding(.horizontal, 3)
             Divider().padding(.vertical, 12)
-            widgetRow(L("Calendar"), "calendar", $reminder.layout.calendar, $reminder.layout.calendarPosition, $reminder.layout.calendarSize)
-            widgetRow(L("Clock"), "clock", $reminder.layout.clock, $reminder.layout.clockPosition, $reminder.layout.clockSize)
+            widgetRow(L("Calendar"), "calendar", $reminder.layout.calendar, $reminder.layout.calendarPosition, $reminder.layout.calendarSize,
+                      $reminder.layout.calendarClear)
+            widgetRow(L("Clock"), "clock", $reminder.layout.clock, $reminder.layout.clockPosition, $reminder.layout.clockSize,
+                      $reminder.layout.clockClear)
                 .padding(.top, 10)
-            Spacer(minLength: 12)
+            Spacer(minLength: 8)
             Divider()
-            HStack(spacing: 8) {
-                Image(systemName: "sun.max").font(.system(size: 16)).foregroundStyle(accent)
-                Text(L("Keep awake")).font(heading)
-                Spacer()
-                Toggle(L("Keep awake"), isOn: $reminder.keepAwake).labelsHidden().toggleStyle(.switch)
-            }.padding(.top, 18)
-            Text(L("Prevent idle sleep and the screen saver. Try to keep the display on while locked."))
-                .font(.system(size: 12)).foregroundStyle(.secondary).lineSpacing(2).padding(.top, 5)
-                .fixedSize(horizontal: false, vertical: true)
+            Button { editingShortcuts = true } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "menubar.rectangle").foregroundStyle(accent)
+                    Text(L("Menu bar reminders")).font(heading).lineLimit(1).minimumScaleFactor(0.82)
+                    Spacer()
+                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                }.frame(height: 32).contentShape(Rectangle())
+            }.padding(.top, 6)
         }.padding(24)
     }
 
     private func widgetRow(_ title: String, _ icon: String, _ enabled: Binding<Bool>,
-                           _ position: Binding<Placement>, _ percent: Binding<Int>) -> some View {
+                           _ position: Binding<Placement>, _ percent: Binding<Int>,
+                           _ clear: Binding<Bool>) -> some View {
         VStack(spacing: 2) {
             HStack(spacing: 6) {
                 Image(systemName: icon).foregroundStyle(accent).frame(width: 18)
@@ -227,15 +238,20 @@ struct Editor: View {
                     Text("\(percent.wrappedValue)%").font(.system(size: 12).monospacedDigit())
                         .frame(width: 46, height: 20).fieldStyle()
                 }.padding(.leading, 24)
+                Toggle(L("Transparent background"), isOn: clear)
+                    .toggleStyle(.checkbox).controlSize(.small)
+                    .accessibilityLabel(title + " · " + L("Transparent background"))
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.leading, 24)
             }
         }
     }
 
     private var gallery: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Image(nsImage: reminder.image(size: screen, photo: photo))
+            let picture = reminder.image(size: screen, photo: photo)
+            Image(nsImage: picture)
                 .resizable().aspectRatio(screen, contentMode: .fit)
-                .overlay { WidgetLayer(settings: reminder.layout, language: texts.language) }
+                .overlay { WidgetLayer(settings: reminder.layout, language: texts.language, image: picture) }
                 .clipShape(.rect(cornerRadius: 14))
                 .overlay(RoundedRectangle(cornerRadius: 14).strokeBorder(.black.opacity(0.05)))
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

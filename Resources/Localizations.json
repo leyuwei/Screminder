@@ -128,7 +128,16 @@
     "Privacy screen active": "Privacy screen active",
     "Open editor": "Open editor",
     "Stop reminder": "Stop reminder",
-    "Exit privacy screen": "Exit privacy screen"
+    "Exit privacy screen": "Exit privacy screen",
+    "Menu bar reminders": "Menu bar reminders",
+    "More reminders": "More reminders",
+    "Type a message or choose a preset for each of the five shortcuts.": "Type a message or choose a preset for each of the five shortcuts.",
+    "Use current message": "Use current message",
+    "Move up": "Move up",
+    "Move down": "Move down",
+    "Restore defaults": "Restore defaults",
+    "Cancel": "Cancel",
+    "Transparent background": "Transparent background"
   },
   "zh-Hans": {
     "Language": "语言",
@@ -259,7 +268,16 @@
     "Privacy screen active": "隐私屏已开启",
     "Open editor": "打开编辑器",
     "Stop reminder": "结束提醒",
-    "Exit privacy screen": "退出隐私屏"
+    "Exit privacy screen": "退出隐私屏",
+    "Menu bar reminders": "菜单栏常用提醒",
+    "More reminders": "更多提醒",
+    "Type a message or choose a preset for each of the five shortcuts.": "为五个快捷位置输入留言或选择常用语，使用箭头调整顺序。",
+    "Use current message": "使用当前留言",
+    "Move up": "上移",
+    "Move down": "下移",
+    "Restore defaults": "恢复默认",
+    "Cancel": "取消",
+    "Transparent background": "透明背景"
   },
   "zh-Hant": {
     "Language": "語言",
@@ -390,7 +408,16 @@
     "Privacy screen active": "隱私螢幕已開啟",
     "Open editor": "開啟編輯器",
     "Stop reminder": "結束提醒",
-    "Exit privacy screen": "退出隱私螢幕"
+    "Exit privacy screen": "退出隱私螢幕",
+    "Menu bar reminders": "選單列常用提醒",
+    "More reminders": "更多提醒",
+    "Type a message or choose a preset for each of the five shortcuts.": "為五個捷徑輸入留言或選擇常用短語，使用箭頭調整順序。",
+    "Use current message": "使用目前的留言",
+    "Move up": "上移",
+    "Move down": "下移",
+    "Restore defaults": "回復預設值",
+    "Cancel": "取消",
+    "Transparent background": "透明背景"
   },
   "ja": {
     "Language": "言語",
@@ -521,7 +548,16 @@
     "Privacy screen active": "プライバシー画面を表示中",
     "Open editor": "編集画面を開く",
     "Stop reminder": "リマインダーを終了",
-    "Exit privacy screen": "プライバシー画面を終了"
+    "Exit privacy screen": "プライバシー画面を終了",
+    "Menu bar reminders": "メニューバーのリマインダー",
+    "More reminders": "その他のリマインダー",
+    "Type a message or choose a preset for each of the five shortcuts.": "5 件のメッセージを入力するか、プリセットから選びます。矢印で順番を変更できます。",
+    "Use current message": "現在のメッセージを使う",
+    "Move up": "上へ移動",
+    "Move down": "下へ移動",
+    "Restore defaults": "初期設定に戻す",
+    "Cancel": "キャンセル",
+    "Transparent background": "背景を透明にする"
   },
   "ko": {
     "Language": "언어",
@@ -652,7 +688,16 @@
     "Privacy screen active": "화면 가리기 사용 중",
     "Open editor": "편집기 열기",
     "Stop reminder": "알림 종료",
-    "Exit privacy screen": "화면 가리기 종료"
+    "Exit privacy screen": "화면 가리기 종료",
+    "Menu bar reminders": "메뉴 막대 알림",
+    "More reminders": "알림 더 보기",
+    "Type a message or choose a preset for each of the five shortcuts.": "바로 가기 다섯 개에 문구를 입력하거나 프리셋을 선택하세요. 화살표로 순서를 바꿀 수 있습니다.",
+    "Use current message": "현재 메시지 사용",
+    "Move up": "위로 이동",
+    "Move down": "아래로 이동",
+    "Restore defaults": "기본값 복원",
+    "Cancel": "취소",
+    "Transparent background": "투명 배경"
   },
   "es": {
     "Language": "Idioma",
@@ -783,7 +828,16 @@
     "Privacy screen active": "Modo privado activo",
     "Open editor": "Abrir editor",
     "Stop reminder": "Detener recordatorio",
-    "Exit privacy screen": "Salir del modo privado"
+    "Exit privacy screen": "Salir del modo privado",
+    "Menu bar reminders": "Avisos en la barra de menús",
+    "More reminders": "Más recordatorios",
+    "Type a message or choose a preset for each of the five shortcuts.": "Escribe un mensaje o elige un preajuste para cada uno de los cinco accesos. Usa las flechas para ordenarlos.",
+    "Use current message": "Usar el mensaje actual",
+    "Move up": "Subir",
+    "Move down": "Bajar",
+    "Restore defaults": "Restaurar valores",
+    "Cancel": "Cancelar",
+    "Transparent background": "Fondo transparente"
   },
   "pt-BR": {
     "Language": "Idioma",
@@ -914,6 +968,15 @@
     "Privacy screen active": "Privacidade ativa",
     "Open editor": "Abrir editor",
     "Stop reminder": "Encerrar lembrete",
-    "Exit privacy screen": "Sair do modo privado"
+    "Exit privacy screen": "Sair do modo privado",
+    "Menu bar reminders": "Lembretes da barra de menus",
+    "More reminders": "Mais lembretes",
+    "Type a message or choose a preset for each of the five shortcuts.": "Digite uma mensagem ou escolha uma predefinição para cada um dos cinco atalhos. Use as setas para reordenar.",
+    "Use current message": "Usar a mensagem atual",
+    "Move up": "Mover para cima",
+    "Move down": "Mover para baixo",
+    "Restore defaults": "Restaurar padrões",
+    "Cancel": "Cancelar",
+    "Transparent background": "Fundo transparente"
   }
 }
