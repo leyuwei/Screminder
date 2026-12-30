@@ -7,14 +7,15 @@ final class Awake {
     private var activity: IOPMAssertionID = 0
     private var timer: Timer?
     private var processActivity: NSObjectProtocol?
+    var powerChangedHandler: ((Bool) -> Void)?
+    private var healthy = true
     private let reason = "Screminder full-screen reminder"
 
-    func start() -> Bool {
-        guard timer == nil else { return true }
+    func start(retryOnFailure: Bool = false) -> Bool {
+        guard timer == nil else { return refresh() }
         // A lock or remote disconnect can blank the display independently of system sleep.
-        guard prevent(kIOPMAssertionTypePreventUserIdleSystemSleep, id: &system),
-              prevent(kIOPMAssertionTypePreventUserIdleDisplaySleep, id: &display),
-              refresh() else { stop(); return false }
+        let ready = refresh()
+        guard ready || retryOnFailure else { stop(); return false }
 
         // Keep the timer responsive when loginwindow obscures every reminder window.
         processActivity = ProcessInfo.processInfo.beginActivity(
@@ -23,16 +24,27 @@ final class Awake {
         RunLoop.main.add(update, forMode: .common)
         timer = update
         for name in [NSWorkspace.screensDidSleepNotification, NSWorkspace.didWakeNotification,
-                     NSWorkspace.sessionDidResignActiveNotification] {
+                     NSWorkspace.sessionDidResignActiveNotification,
+                     NSWorkspace.screensDidWakeNotification, NSWorkspace.sessionDidBecomeActiveNotification] {
             NSWorkspace.shared.notificationCenter.addObserver(
                 self, selector: #selector(powerChanged), name: name, object: nil)
         }
-        return true
+        return ready
     }
 
     private func prevent(_ type: String, id: inout IOPMAssertionID) -> Bool {
-        IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
-                                    reason as CFString, &id) == kIOReturnSuccess
+        if id != 0 {
+            let properties = IOPMAssertionCopyProperties(id)?.takeRetainedValue() as? [String: Any]
+            if let level = properties?[kIOPMAssertionLevelKey] as? NSNumber, level.intValue > 0 { return true }
+        }
+        // Acquire the replacement first so a transient power-service error
+        // never drops a still-valid assertion.
+        var replacement: IOPMAssertionID = 0
+        guard IOPMAssertionCreateWithName(type as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn),
+                                          reason as CFString, &replacement) == kIOReturnSuccess else { return false }
+        if id != 0 && id != replacement { IOPMAssertionRelease(id) }
+        id = replacement
+        return true
     }
 
     @objc private func powerChanged() {
@@ -42,7 +54,16 @@ final class Awake {
 
     // Also asks for the display to light up. Never sends input to the lock screen.
     @discardableResult private func refresh() -> Bool {
-        IOPMAssertionDeclareUserActivity(reason as CFString, kIOPMUserActiveLocal, &activity) == kIOReturnSuccess
+        let systemOK = prevent(kIOPMAssertionTypePreventUserIdleSystemSleep, id: &system)
+        let displayOK = prevent(kIOPMAssertionTypePreventUserIdleDisplaySleep, id: &display)
+        let active = IOPMAssertionDeclareUserActivity(reason as CFString, kIOPMUserActiveLocal, &activity) == kIOReturnSuccess
+        let ok = systemOK && displayOK && active
+        if healthy != ok {
+            healthy = ok
+            powerChangedHandler?(ok)
+            if !ok { NSLog("Screminder could not maintain all idle sleep assertions") }
+        }
+        return ok
     }
 
     func stop() {

@@ -2,11 +2,13 @@ import SwiftUI
 
 final class Curtain: NSWindow {
     override var canBecomeKey: Bool { !privacyMode }
+    let displayIdentifier: String
     private let privacyMode: Bool
     private let stop: () -> Void
     let hint = NSView()
 
     init(screen: NSScreen, image: NSImage, widgets: Widgets, privacyMode: Bool = false, stop: @escaping () -> Void) {
+        displayIdentifier = screen.identifierString
         self.privacyMode = privacyMode
         self.stop = stop
         super.init(contentRect: screen.frame, styleMask: .borderless, backing: .buffered, defer: false)
@@ -87,6 +89,7 @@ final class Application: NSObject, NSApplicationDelegate {
     private(set) var active: Reminder?
     private var photo: NSImage?
     let privacy = Privacy()
+    let updates = Updates()
     let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let awake = Awake()
     private let wallpaper = Wallpaper()
@@ -122,6 +125,11 @@ final class Application: NSObject, NSApplicationDelegate {
         }
         #if !TESTING
         privacy.monitor()
+        updates.canPresent = { [weak self] in
+            guard let self else { return false }
+            return self.active == nil && !self.privacy.active && NSApp.modalWindow == nil
+        }
+        updates.schedule()
         #endif
         window.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -137,6 +145,8 @@ final class Application: NSObject, NSApplicationDelegate {
         let menu = NSMenu()
         let app = NSMenu(title: "Screminder")
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = app
+        app.addItem(withTitle: L("Check for updates…"), action: #selector(checkUpdates), keyEquivalent: "").target = self
+        app.addItem(.separator())
         app.addItem(withTitle: L("Quit Screminder"), action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
         let edit = NSMenu(title: L("Edit"))
         menu.addItem(withTitle: "", action: nil, keyEquivalent: "").submenu = edit
@@ -172,6 +182,7 @@ final class Application: NSObject, NSApplicationDelegate {
         }
         editor.orderOut(nil)
         refreshScreens()
+        if !curtains.isEmpty { privacy.remember(reminder) }
         curtains.first?.showHint()
     }
 

@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 
 @main
 struct Checks {
@@ -23,6 +24,8 @@ struct Checks {
             try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path))
             return
         }
+        checkUpdates()
+        if CommandLine.arguments.contains("--updates-only") { return }
         checkLocalizationsAndPhrases()
         checkWidgets(sample)
         checkPrivacy(controller.privacy)
@@ -59,7 +62,7 @@ struct Checks {
         try! shot.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Full.png"))
         checkScreens(controller)
         checkAssertions(active: true)
-        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+        verifyPowerRecovery()
         controller.applicationDidChangeScreenParameters(Notification(name: NSApplication.didChangeScreenParametersNotification))
         checkScreens(controller)
         for name in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification,
@@ -84,6 +87,57 @@ struct Checks {
         }
         precondition(controller.curtains.isEmpty && controller.editor.isVisible)
         print("PASS — rendering, settings, display coverage and refresh, system and display assertions across simulated session changes, Esc and double-click.")
+    }
+
+    @MainActor static func checkUpdates() {
+        let suite = "Screminder-update-" + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        precondition(PrivacyMessage.load(from: defaults) == .last)
+        precondition(PrivacyMessage.last.text(editor: "draft", last: nil) == "draft")
+        precondition(PrivacyMessage.last.text(editor: "draft", last: "shown") == "shown")
+        precondition(PrivacyMessage.editor.text(editor: "draft", last: "shown") == "draft")
+        precondition(PrivacyMessage.fixed(.builtin("In a meeting")).text(editor: "", last: nil) == L("In a meeting"))
+        let body = "## Highlights\n\n- **Privacy screen** can reuse your last reminder.\n- Choose a fixed message from your presets.\n\n### Updates\n\n1. Check automatically.\n2. Skip a version or [view releases](https://github.com/leyuwei/Screminder/releases).\n\n**Full Changelog**: https://github.com/leyuwei/Screminder/releases"
+        func make(_ tag: String, draft: Bool = false, prerelease: Bool = false) -> Release {
+            let data = try! JSONSerialization.data(withJSONObject: ["tag_name": tag, "body": body,
+                                                                    "draft": draft, "prerelease": prerelease])
+            return try! JSONDecoder().decode(Release.self, from: data)
+        }
+        let release = make("v1.10.0")
+        precondition(release.isNewer(than: "1.9.9", ignoring: nil))
+        precondition(!release.isNewer(than: "1.10", ignoring: nil))
+        precondition(!release.isNewer(than: "2", ignoring: nil))
+        precondition(!release.isNewer(than: "1.9.9", ignoring: "1.10.0"))
+        precondition(!make("v2", draft: true).isNewer(than: "1", ignoring: nil))
+        precondition(!make("v2", prerelease: true).isNewer(than: "1", ignoring: nil))
+        precondition(Release.components("v1.5.0-beta") == nil)
+        precondition(release.page.absoluteString == "https://github.com/leyuwei/Screminder/releases/tag/v1.10.0")
+        let blocks = NoteBlock.parse(body)
+        precondition(blocks.first?.heading == 2 && blocks[1].marker == "•")
+        precondition(blocks.contains { $0.marker == "2." })
+        precondition(blocks.last!.text.runs.contains { $0.link != nil })
+        let updater = Updates(defaults: defaults)
+        updater.canPresent = { false }
+        updater.finish(release)
+        precondition(updater.window == nil)
+        updater.canPresent = { true }
+        updater.presentIfReady()
+        let window = updater.window!
+        precondition(window.isVisible)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.2))
+        let view = window.contentView!
+        let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds)!
+        view.cacheDisplay(in: view.bounds, to: rep)
+        try! rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: ".build/Update.png"))
+        updater.skip(release)
+        let next = Updates(defaults: defaults)
+        next.finish(release)
+        precondition(next.window == nil)
+        next.finish(make("v1.10.1"))
+        precondition(next.window?.isVisible == true)
+        next.window?.close()
+        print("PASS — privacy message selection, version ordering, Markdown, delayed prompt and persistent version skip.")
     }
 
     @MainActor static func checkMenu(_ app: Application) {
@@ -118,6 +172,8 @@ struct Checks {
         let saved = Reminder.load()
         menu.performActionForItem(at: menu.index(of: pinned[2]))
         precondition(app.active?.message == pinned[2].representedObject as? String)
+        precondition(app.privacy.lastMessage == app.active?.text)
+        precondition(Privacy().lastMessage == app.active?.text)
         precondition(app.active?.layout == saved.layout && Reminder.load() == saved)
         app.stop()
         verify(.idle)
@@ -139,6 +195,11 @@ struct Checks {
         select(L("Cover now"))
         verify(.privacy)
         let original = app.privacy.panels
+        precondition(app.privacy.presented?.text == app.privacy.lastMessage)
+        app.privacy.setKeepAwake(false)
+        checkAssertions(active: false)
+        app.privacy.setKeepAwake(true)
+        checkAssertions(active: true)
         for visible in [false, true] {
             _ = app.applicationShouldHandleReopen(NSApp, hasVisibleWindows: visible)
             select(L("Open editor"))
@@ -210,8 +271,17 @@ struct Checks {
                        ["AssertType": "UserIsActive"]] {
             precondition(RemoteTools().signal(in: [live.merging(change) { _, new in new }]) == nil)
         }
+        let savedMessage = UserDefaults.standard.data(forKey: "privacyMessage")
+        defer { UserDefaults.standard.set(savedMessage, forKey: "privacyMessage") }
+        privacy.message = .fixed(.custom("Private display"))
+        precondition(Privacy().message == .fixed(.custom("Private display")))
+        let savedKeep = UserDefaults.standard.object(forKey: "keepAfterDisconnect")
+        defer { UserDefaults.standard.set(savedKeep, forKey: "keepAfterDisconnect") }
+        privacy.keepAfterDisconnect = true
         privacy.receive("", host: .init(name: "UURemoteServer", session: 321))
         precondition(privacy.active && privacy.connected && privacy.detectedHost?.session == 321)
+        precondition(privacy.presented?.text == "Private display")
+        privacy.message = .last
         for panel in privacy.panels {
             precondition(!panel.hint.isHidden && !panel.canBecomeKey && panel.ignoresMouseEvents)
             precondition((panel.contentView as? NSImageView)?.image != nil)
@@ -221,9 +291,27 @@ struct Checks {
         privacy.receive("", host: .init(name: "UURemoteServer", session: 321))
         precondition(!privacy.active)
         privacy.receive("", host: .init(name: "UURemoteServer", session: 322))
-        precondition(privacy.active)
+        let existing = privacy.panels
+        precondition(!existing.isEmpty)
+        // A UU session loses the display assertion first, then the last input expires.
+        privacy.receive("", host: .init(name: "UURemoteServer", session: nil))
+        for _ in 0..<15 {
+            privacy.receive(empty)
+            privacy.rebuild()
+            precondition(privacy.active && privacy.panels == existing && existing.allSatisfy { $0.isVisible })
+        }
+        precondition(!privacy.connected && !privacy.dismissed)
+        checkAssertions(active: Reminder.load().keepAwake)
+        if Reminder.load().keepAwake { verifyPowerRecovery() }
+        privacy.receive("", host: .init(name: "UURemoteServer", session: 323))
+        precondition(privacy.connected && privacy.panels == existing)
         for _ in 0..<3 { privacy.receive(empty) }
+        precondition(!privacy.connected && privacy.active)
+        privacy.stop()
+        privacy.receive(empty)
         precondition(!privacy.active)
+        checkAssertions(active: false)
+        print("PASS — disconnect retains the same windows and power assertions until explicit exit, including reconnect.")
         let now = Date()
         let tools = RemoteTools()
         let input: [String: Any] = ["Process Name": "WindowServer", "AssertType": "UserIsActive",
@@ -266,6 +354,8 @@ struct Checks {
         precondition(state.connected)
         let report = Privacy.report()
         precondition(RemoteSessions.validReport(report) && report.contains("<->"), "No socket rows from nettop")
+        privacy.keepAfterDisconnect = false
+        precondition(!Privacy().keepAfterDisconnect)
         privacy.receive(inbound)
         precondition(privacy.active && privacy.panels.count == NSScreen.screens.count)
         for (panel, screen) in zip(privacy.panels, NSScreen.screens) {
@@ -277,12 +367,15 @@ struct Checks {
         for _ in 0..<3 { privacy.receive(empty) }
         privacy.receive(inbound)
         precondition(privacy.active)
-        for _ in 0..<3 { privacy.receive(empty) }
+        for _ in 0..<2 { privacy.receive(empty) }
+        precondition(privacy.active)
+        privacy.receive(empty)
         precondition(!privacy.active)
         privacy.show(manually: true)
         privacy.receive(empty)
         precondition(privacy.active)
         privacy.stop()
+        privacy.keepAfterDisconnect = true
         print("PASS — privacy panels, simulated connections, input hint, dismissal, disconnect and manual override.")
     }
 
@@ -377,6 +470,21 @@ struct Checks {
         power.stop()
         NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.screensDidSleepNotification, object: NSWorkspace.shared)
         checkAssertions(active: false)
+    }
+
+    static func verifyPowerRecovery() {
+        // Deliberately release only this test process's display assertion.
+        var result: Unmanaged<CFDictionary>?
+        precondition(IOPMCopyAssertionsByProcess(&result) == kIOReturnSuccess)
+        let rows = result!.takeRetainedValue() as! [NSNumber: [[String: Any]]]
+        let own = rows[NSNumber(value: ProcessInfo.processInfo.processIdentifier)]!
+        let record = own.first { $0["AssertType"] as? String == "PreventUserIdleDisplaySleep" &&
+            $0["AssertName"] as? String == "Screminder full-screen reminder" }!
+        let id = (record["AssertionId"] as! NSNumber).uint32Value
+        precondition(IOPMAssertionRelease(id) == kIOReturnSuccess)
+        RunLoop.current.run(until: Date(timeIntervalSinceNow: 4.5))
+        checkAssertions(active: true)
+        print("PASS — pmset confirms recovery after loss of the display sleep assertion.")
     }
 
     static func checkAssertions(active: Bool) {

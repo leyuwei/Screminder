@@ -94,6 +94,7 @@ struct Editor: View {
         .sheet(isPresented: $editingShortcuts) { QuickReminderEditor(current: reminder.text) }
         .sheet(isPresented: $managingPhrases) { phraseManager }
         .onChange(of: reminder) { reminder.save() }
+        .onChange(of: reminder.keepAwake) { privacy.setKeepAwake(reminder.keepAwake) }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in
             if let main = NSScreen.main { screen = main.frame.size }
         }
@@ -294,11 +295,58 @@ struct Editor: View {
         }.padding(25).background(Color(nsColor: NSColor(rgb: 0xf7f7fa)))
     }
 
+    private func messageOption(_ option: PrivacyMessage) -> some View {
+        Button { privacy.message = option } label: {
+            if privacy.message == option { Label(option.title, systemImage: "checkmark") }
+            else { Text(option.title) }
+        }
+    }
+
+    private var privacyMessage: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(L("Privacy screen message")).font(heading)
+            let pinned = QuickReminder.load()
+            Menu {
+                messageOption(.last)
+                messageOption(.editor)
+                Section(L("Menu bar reminders")) {
+                    ForEach(pinned.indices, id: \.self) { index in
+                        messageOption(.fixed(pinned[index]))
+                    }
+                }
+                if !phrases.items.isEmpty {
+                    Section(L("My phrases")) {
+                        ForEach(phrases.items) { messageOption(.fixed(.custom($0.text))) }
+                    }
+                }
+                Section(L("Built-in phrases")) {
+                    ForEach(Reminder.messages, id: \.self) { messageOption(.fixed(.builtin($0))) }
+                }
+            } label: {
+                Text(privacy.message.title).lineLimit(1)
+            }.menuStyle(.borderedButton).accessibilityLabel(L("Privacy screen message"))
+            if privacy.message == .last || privacy.message == .editor {
+                Text(privacy.message.text(editor: reminder.text, last: privacy.lastMessage))
+                    .foregroundStyle(.secondary).lineLimit(2).font(.callout)
+            }
+        }
+    }
+
     private var privacySettings: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        ViewThatFits(in: .vertical) {
+            privacyContent.fixedSize(horizontal: false, vertical: true)
+            ScrollView { privacyContent }.frame(height: max(280, min(520, screen.height - 200)))
+        }.frame(width: 374)
+    }
+
+    private var privacyContent: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            privacyMessage
+            Divider()
             Toggle(L("Auto-hide during remote access"), isOn: $privacy.automatic)
                 .toggleStyle(.switch).font(.headline)
             if privacy.automatic {
+                Toggle(L("Keep showing the reminder after disconnecting"), isOn: $privacy.keepAfterDisconnect)
                 HStack {
                     Circle().fill(privacy.connected ? Color.green : Color.secondary).frame(width: 8, height: 8)
                     Text(privacy.connected ? L("Remote session detected") : L("Waiting for remote access"))
@@ -341,6 +389,7 @@ struct Editor: View {
             Divider()
             Text(L("Mirrored viewers may see the cover too. Clicks pass through. This does not lock your Mac."))
             Text(L("Press ⌃⇧⌘P to close")).fontWeight(.semibold)
+            if privacy.powerFailed { Text(L("Couldn’t keep the display awake")).foregroundStyle(.red) }
             if privacy.unavailable { Text(L("Check detection or shortcut availability.")).foregroundStyle(.red) }
             Button(privacy.active ? L("Exit privacy screen") : L("Cover now")) {
                 let closing = privacy.active

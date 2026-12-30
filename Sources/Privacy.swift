@@ -80,7 +80,64 @@ struct RemoteSessions {
     }
 }
 
+enum PrivacyMessage: Codable, Equatable {
+    case last, editor, fixed(QuickReminder)
+
+    static func load(from defaults: UserDefaults = .standard) -> Self {
+        guard let data = defaults.data(forKey: "privacyMessage"),
+              let selection = try? JSONDecoder().decode(Self.self, from: data) else { return .last }
+        return selection
+    }
+
+    func save(to defaults: UserDefaults = .standard) {
+        defaults.set(try? JSONEncoder().encode(self), forKey: "privacyMessage")
+    }
+
+    func text(editor: String, last: String?) -> String {
+        let message: String
+        switch self {
+        case .last: message = last ?? editor
+        case .editor: message = editor
+        case .fixed(let item): message = item.text
+        }
+        return message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? L("Working remotely") : message
+    }
+
+    var title: String {
+        switch self {
+        case .last: return L("Last full-screen reminder")
+        case .editor: return L("Current editor message")
+        case .fixed(let item): return item.text
+        }
+    }
+}
+
 final class Privacy: ObservableObject {
+    @Published var message = PrivacyMessage.load() {
+        didSet { message.save() }
+    }
+    @Published private(set) var lastMessage = UserDefaults.standard.string(forKey: "lastFullScreenMessage")
+    @Published private(set) var powerFailed = false
+
+    init() {
+        awake.powerChangedHandler = { [weak self] healthy in self?.powerFailed = !healthy }
+    }
+
+    func remember(_ reminder: Reminder) {
+        lastMessage = reminder.text
+        UserDefaults.standard.set(reminder.text, forKey: "lastFullScreenMessage")
+    }
+
+    func setKeepAwake(_ enabled: Bool) {
+        guard active else { return }
+        if enabled {
+            powerFailed = !awake.start(retryOnFailure: true)
+        } else {
+            awake.stop()
+            powerFailed = false
+        }
+    }
+
     @Published var additionalApps = UserDefaults.standard.stringArray(forKey: "remoteApplications") ?? [] {
         didSet {
             UserDefaults.standard.set(additionalApps, forKey: "remoteApplications")
@@ -93,10 +150,18 @@ final class Privacy: ObservableObject {
             monitor()
         }
     }
+    @Published var keepAfterDisconnect = UserDefaults.standard.object(forKey: "keepAfterDisconnect") as? Bool ?? true {
+        didSet {
+            UserDefaults.standard.set(keepAfterDisconnect, forKey: "keepAfterDisconnect")
+            if !keepAfterDisconnect && !connected && !manual && active { stop() }
+        }
+    }
     @Published var excluded = Set(UserDefaults.standard.stringArray(forKey: "privacyExcluded") ?? []) {
         didSet {
             UserDefaults.standard.set(Array(excluded), forKey: "privacyExcluded")
-            if active { rebuild() }
+            if active {
+                if displays.isEmpty { stop() } else { rebuild() }
+            }
         }
     }
     @Published private(set) var unavailable = false
@@ -111,6 +176,9 @@ final class Privacy: ObservableObject {
     private var lastHost: RemoteTools.Signal?
     private var activity: NSObjectProtocol?
     private var manual = false
+    private let awake = Awake()
+    private(set) var presented: Reminder?
+    private var photo: NSImage?
     var didStopManual: () -> Void = {}
     private var timer: Timer?
     private var generation = 0
@@ -121,7 +189,7 @@ final class Privacy: ObservableObject {
     var hideEditor: () -> Void = {}
 
     var displays: [NSScreen] { NSScreen.screens.filter { !excluded.contains($0.identifierString) } }
-    var active: Bool { manual || !panels.isEmpty }
+    var active: Bool { presented != nil }
 
     func monitor() {
         timer?.invalidate()
@@ -189,7 +257,8 @@ final class Privacy: ObservableObject {
         if !sessions.connected {
             if dismissed { dismissed = false }
             lastHost = nil
-            if !manual && active { stop() }
+            // Losing a remote signal should not discard the message on the local display.
+            if !manual && active && !keepAfterDisconnect { stop() }
         } else if !dismissed && !active && canStart() {
             show(manually: false)
         }
@@ -212,30 +281,51 @@ final class Privacy: ObservableObject {
             dismissed = true
             return
         }
+        var reminder = Reminder.load()
+        reminder.useCustom(message.text(editor: reminder.text, last: lastMessage))
+        presented = reminder
+        photo = reminder.background == .photo ? NSImage(contentsOf: Reminder.photoURL) : nil
         manual = manually
+        setKeepAwake(reminder.keepAwake)
         hideEditor()
         rebuild()
     }
 
     func rebuild() {
-        let old = panels
-        let reminder = Reminder.load()
-        let photo = reminder.background == .photo ? NSImage(contentsOf: Reminder.photoURL) : nil
-        panels = displays.map { screen in
+        guard let reminder = presented else { return }
+        let targets = displays
+        // A virtual display can vanish before the local displays are ready.
+        // Keep the session and its shortcut alive across this gap.
+        guard !targets.isEmpty else { return }
+        var unused = panels
+        let next = targets.map { screen -> Curtain in
+            if let index = unused.firstIndex(where: {
+                $0.displayIdentifier == screen.identifierString && $0.frame == screen.frame
+                    && $0.contentView?.bounds.size == screen.frame.size
+                    && ($0.contentView as? NSImageView)?.image?.size == screen.frame.size
+            }) {
+                let existing = unused.remove(at: index)
+                existing.orderFrontRegardless()
+                return existing
+            }
             let image = reminder.image(size: screen.frame.size, photo: photo)
             let panel = Curtain(screen: screen, image: image, widgets: reminder.layout,
                                 privacyMode: true) { [weak self] in self?.stop() }
             panel.orderFrontRegardless()
             return panel
         }
-        old.forEach { $0.close() }
-        if panels.isEmpty { stop() }
+        if panels != next { panels = next }
+        unused.forEach { $0.close() }
     }
 
     func stop() {
         if sessions.connected || manual { dismissed = true }
         let restore = manual
         manual = false
+        presented = nil
+        photo = nil
+        awake.stop()
+        powerFailed = false
         if let hotKey { UnregisterEventHotKey(hotKey) }
         if let handler { RemoveEventHandler(handler) }
         hotKey = nil

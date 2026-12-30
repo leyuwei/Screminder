@@ -42,6 +42,9 @@ extension Application: NSMenuDelegate {
 
     func updateStatus() {
         let mode = displayMode
+        if mode == .idle {
+            DispatchQueue.main.async { [weak self] in self?.updates.presentIfReady() }
+        }
         let button = statusItem.button
         button?.image = mode.image
         button?.toolTip = "Screminder · " + mode.title
@@ -90,6 +93,10 @@ extension Application: NSMenuDelegate {
         add(L("Auto-hide during remote access"), "display", #selector(toggleMonitoring))
         menu.items.last?.state = privacy.automatic ? .on : .off
         menu.addItem(.separator())
+        add(L("Check for updates…"), "arrow.triangle.2.circlepath", #selector(checkUpdates), enabled: mode == .idle)
+        add(L("Check automatically"), "clock.arrow.circlepath", #selector(toggleUpdates))
+        menu.items.last?.state = updates.automatic ? .on : .off
+        menu.addItem(.separator())
         add(L("Quit Screminder"), "power", #selector(quitFromMenu))
     }
 
@@ -133,5 +140,7 @@ extension Application: NSMenuDelegate {
         if privacy.active { privacy.stop() }
         else if displayMode == .idle { privacy.show(manually: true) }
     }
+    @objc func checkUpdates() { updates.check(manually: true) }
+    @objc private func toggleUpdates() { updates.automatic.toggle() }
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
 }
